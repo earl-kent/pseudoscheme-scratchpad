@@ -1,5 +1,4 @@
 
-; Script to load the Scheme48 linker into Lucid Common Lisp.
 
 ;; To boot up scheme48 in pseudoscheme
 ;;
@@ -18,10 +17,10 @@
 ;; - flatload-package linker-etc
 ;; - Create a scheme specific buffer tied to the slime buffer.
 
-
-
-
 ;; Misc declarations to get rid of warnings:
+
+(declaim (optimize (compilation-speed 0) (debug 3) (safety 3) (space 0)
+		   (speed 0)))
 
 (declaim (ftype function
 		common-lisp-user::designate-pseudoscheme-directory
@@ -55,7 +54,7 @@
 ;; - To restart scheme after error:
 ;;   (#.'cl:in-package "COMMON-LISP")
 ;;   (ps:scheme)
-
+;; - To access prescheme forms, use #'scheme-translator::make-rtd
 (progn (revised^4-scheme::define-sharp-macro #\.
 	 #'(lambda (c port)
 	     (declare (ignore c))
@@ -74,6 +73,49 @@
   (setq *readtable* ps::roadblock-readtable)
   (values))
 
+
+
+(defun no-forms-p (string)
+  (with-input-from-string (stream string)
+    (let ((eof (gensym)))
+      (let ((x (read stream nil eof)))
+	(eq x eof)))))
+
+
+;; Swank helper
+(defun ps::scheme-eval-from-string
+    (string &optional (env scheme-translator::revised^4-scheme-env))
+  ;; encode object into string and then encode string into an object
+  ;; that read will restore as a string.
+  (let ((result
+	  (cond
+	    ((no-forms-p string)
+	     "; No Value")
+	    (t
+	     (with-input-from-string (stream string)
+	       (let ((object (ps:scheme-eval
+			      (revised^4-scheme::.read stream) env)))
+		 object))))))
+       ;; (with-output-to-string (out)
+       ;; 	 (write
+	  (prin1-to-string result)))
+	  ;; :stream out :escape t)) ))
+
+
+(in-package swank)
+
+(defslimefun ps-scheme-eval (string &key (window-width nil window-width-p))
+  (swank/gray::reset-stream-line-column (connection.user-output *emacs-connection*))
+  (if window-width-p
+      (let ((*print-right-margin* window-width))
+        (ps::scheme-eval-from-string string))
+      (ps::scheme-eval-from-string string)))
+
+(in-package cl-user)
+
+
+;;(load "pseudo-helpers/pseudo-record.lisp")
+
 (ps:scheme)
 
 
@@ -85,6 +127,20 @@
 
 
 (benchmark-mode)
+
+;; For MAKE-RECORD-TYPE
+;;(load "pseudo/p-record.scm")
+
+
+;; basically we need to call make-record-type from
+;; src/pseudoscheme-record.scm rather than rts/record.scm
+
+
+(load "alt/pseudoscheme-record.scm")
+
+;; For DEFINE-RECORD-TYPE, compare with defrecord.scm
+(load "pseudo/jar-defrecord.scm")
+
 
 ;;(load "defpackage.scm")
 (load "env/defpackage.scm")
@@ -107,17 +163,28 @@
 ;; Remove generic.fasl & record.fasl in order to see why those
 ;; successfully load.
 
+(define (macroexpand form)
+	(scan-form form (interaction-environment)))
+
+
 (let ((#.'clever-load:*compile-if-necessary-p* #t))
+  ;; Note that this is apparently not a full powered reader (i.e. it
+  ;; can't handle triple dots) and shouldn't be used generally.
   (let ((#.'ps:*scheme-read* #.'#'ps::scheme-read-using-commonlisp-reader))
     (#.'cl:format #.''cl:t "ps:*scheme-read*: ~s~%" #.'ps:*scheme-read*)
     (load "alt/pseudoscheme-record")
     (load "alt/pseudoscheme-features")
+    (load "alt/primitives.scm")
+    (load "alt/fluid.scm")
+    (load "alt/table.scm")
+    (load "alt/locations.scm")
     (inhibit-usual-structures!)
+    ;; (load "pseudo-helpers/record.scm")
     ;; Notes regarding the FLATLOAD-PACKAGE problem.
     ;;
     ;; - FLATLOAD-PACKAGE is a 'primitive' version of loading
     ;;   packages. In particular it loads all files into the 'global'
-    ;;   namespace, disoboying the define-signature specification.
+    ;;   namespace, disobeying the define-signature specification.
     ;;
     ;; - The problem with flatloading the LINKER-ETC package is that
     ;;   it depends on the the TABLE package, defined in
@@ -133,6 +200,8 @@
     ;;   MAKE-TABLE). Perhaps the decision should be informed by
     ;;   subsequent versions of scheme-48?
     ;;
+    ;; -
+    ;; (flatload-package table)
     ;; (flatload-package linker-etc)
     ))
 
